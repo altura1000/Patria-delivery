@@ -1,0 +1,10 @@
+import React from 'react';import {View,Text,Pressable,StyleSheet,Linking} from 'react-native';import Svg,{Image as SVGImage,Circle,Text as SVGText,G} from 'react-native-svg';import type {Delivery} from './model';
+export function RouteMap({deliveries,onSelect}:{deliveries:Delivery[];onSelect:(d:Delivery)=>void}){
+ const points=deliveries.filter(d=>Number.isFinite(d.lat)&&Number.isFinite(d.lng));
+ const project=(lat:number,lng:number,z:number)=>{const s=256*2**z,r=Math.max(-85,Math.min(85,lat))*Math.PI/180;return {x:(lng+180)/360*s,y:(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*s};};
+ let z=15;for(;z>3;z--){const p=points.map(d=>project(d.lat!,d.lng!,z));if(!p.length||Math.max(...p.map(v=>v.x))-Math.min(...p.map(v=>v.x))<620&&Math.max(...p.map(v=>v.y))-Math.min(...p.map(v=>v.y))<420)break;}
+ const pos=points.map(d=>project(d.lat!,d.lng!,z));const center=pos.length?{x:(Math.min(...pos.map(p=>p.x))+Math.max(...pos.map(p=>p.x)))/2,y:(Math.min(...pos.map(p=>p.y))+Math.max(...pos.map(p=>p.y)))/2}:project(32.075,34.787,z);const x0=center.x-400,y0=center.y-300,tiles=[];
+ for(let x=Math.floor(x0/256);x<Math.ceil((x0+800)/256);x++)for(let y=Math.floor(y0/256);y<Math.ceil((y0+600)/256);y++)tiles.push(<SVGImage key={`${x}:${y}`} href={{uri:`https://tile.openstreetmap.org/${z}/${x}/${y}.png`}} x={x*256-x0} y={y*256-y0} width={256} height={256}/>);
+ return <View style={styles.container}><Svg width="100%" height={310} viewBox="0 0 800 600">{tiles}{points.map(d=>{const p=project(d.lat!,d.lng!,z);return <G key={d.id} onPress={()=>onSelect(d)}><Circle cx={p.x-x0} cy={p.y-y0} r={27} stroke="#fff" strokeWidth={5} fill={d.status==='delivered'?'#427a5e':'#473229'}/><SVGText x={p.x-x0} y={p.y-y0+9} textAnchor="middle" fill="#fff" fontSize={25} fontWeight="700">{deliveries.findIndex(v=>v.id===d.id)+1}</SVGText></G>})}</Svg><Pressable onPress={()=>Linking.openURL('https://www.openstreetmap.org/copyright')}><Text style={styles.credit}>© OpenStreetMap</Text></Pressable></View>;
+}
+const styles=StyleSheet.create({container:{overflow:'hidden',backgroundColor:'#e5e5dd',borderRadius:16},credit:{padding:8,fontSize:12,color:'#77695c',textAlign:'right'}});

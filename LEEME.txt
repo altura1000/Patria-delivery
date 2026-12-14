@@ -1,0 +1,8 @@
+Patria Delivery 1.0.3 — Código fuente
+La aplicación móvil está en patria-native. Incluye los proyectos Android e iOS, las pantallas, los idiomas, los recursos y las pruebas.
+El servidor, las migraciones SQL y las funciones de WhatsApp se encuentran en patria-native/backend.
+El visor de seguimiento y la recuperación de contraseña están en patria-tracking-site.
+
+Para desarrollo, abrí patria-native, ejecutá npm ci y configurá una copia local de .env.example como .env. El servidor tiene su propio archivo de ejemplo. Para las pruebas, ejecutá node --import tsx --test tests/*.test.ts desde patria-native.
+La interfaz incluye español, hebreo e inglés. El envío automático por WhatsApp requiere completar la integración con Meta.
+Este paquete no incluye credenciales privadas, claves de firma, datos de clientes ni dependencias instaladas. Los archivos del visor incluyen la configuración pública del proyecto. Para un entorno propio, reemplazá esa configuración y volvé a compilar el script de recuperación.

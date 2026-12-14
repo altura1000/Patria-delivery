@@ -1,0 +1,53 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {URL} from 'node:url';
+import {PGlite} from '@electric-sql/pglite';
+import {applyCommand,emptyState} from '../src/model';
+
+test('Postgres tracking enforces privacy, writer ownership, freshness and atomic delivery revocation',async()=>{
+ const db=new PGlite();
+ const user='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
+ const business='33333333-3333-4333-8333-333333333333',device='44444444-4444-4444-8444-444444444444',second='55555555-5555-4555-8555-555555555555';
+ try{
+ await db.exec(`create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated,anon;grant execute on function auth.uid() to authenticated,anon;`);
+ await db.exec(readFileSync(new URL('../backend/001_native_sync.sql',import.meta.url),'utf8'));
+ await db.exec(readFileSync(new URL('../backend/002_delivery_tracking.sql',import.meta.url),'utf8'));
+ await db.query('insert into auth.users values($1),($2)',[user,other]);
+ await db.query('insert into patria_business(id,name) values($1,$2)',[business,'Patria']);
+ await db.query('insert into patria_members values($1,$2)',[business,user]);
+ let state=applyCommand(emptyState(),{id:'setup',type:'demo',payload:{id:'day',date:'2026-12-08'},at:new Date().toISOString()});state.days[0].demo=false;
+ state=applyCommand(state,{id:'start',type:'start',payload:{dayId:'day'},at:new Date().toISOString()});
+ await db.query('insert into patria_state(business_id,payload) values($1,$2)',[business,JSON.stringify(state)]);
+ const tokens=await db.query<{token:string}>('select token from patria_tracking');const token=tokens.rows[0].token;
+ const as=async(role:string,uid='')=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[uid]);await db.exec('set role '+role);};
+ const view=async(t:string)=> (await db.query<{data:any}>('select patria_public_tracking($1) as data',[t])).rows[0].data;
+ await as('anon');assert.deepEqual(await view(token),{status:'waiting',estimatedMinutes:15});
+ await assert.rejects(db.query('select * from patria_tracking'),/permission denied/);
+ await assert.rejects(db.query('select * from patria_state'),/permission denied/);
+ await as('authenticated',other);
+ await assert.rejects(db.query('select patria_claim_tracking($1,$2,$3,$4)',[business,'day','day-0',device]),/Acceso no autorizado/);
+ await as('authenticated',user);
+ const claim=await db.query<{data:any}>('select patria_claim_tracking($1,$2,$3,$4) as data',[business,'day','day-0',device]);assert.equal(claim.rows[0].data.writer,true);
+ const competing=await db.query<{data:any}>('select patria_claim_tracking($1,$2,$3,$4) as data',[business,'day','day-0',second]);assert.equal(competing.rows[0].data.writer,false);
+ const position=async(t:string,d:string,lat:number,stamp:string)=>(await db.query<{ok:boolean}>('select patria_tracking_position($1,$2,$3,$4,$5,$6) as ok',[t,d,lat,34.78,20,stamp])).rows[0].ok;
+ assert.equal(await position(token,second,32.07,new Date().toISOString()),false);
+ assert.equal(await position(token,device,91,new Date().toISOString()),false);
+ assert.equal(await position(token,device,32.07,new Date(Date.now()-300000).toISOString()),false);
+ assert.equal(await position(token,device,32.07,new Date().toISOString()),true);
+ await as('anon');const visible=await view(token);assert.equal(visible.status,'active');assert.equal(visible.lat,32.07);assert(!('delivery_id' in visible));assert(!('phone' in visible));assert(!('name' in visible));
+ await db.exec('reset role');await db.query("update patria_tracking set received_at=now()-interval '91 seconds' where token=$1",[token]);
+ await as('anon');assert.deepEqual(await view(token),{status:'waiting',estimatedMinutes:15});
+ await db.exec('reset role');
+ state=applyCommand(state,{id:'done',type:'status',payload:{dayId:'day',id:'day-0',status:'delivered'},at:new Date().toISOString()});
+ await db.query('insert into patria_members values($1,$2)',[business,other]);
+ await as('authenticated',other);await db.query('select patria_compare_state($1,0,$2)',[business,JSON.stringify(state)]);
+ await as('authenticated',user);
+ assert.equal(await position(token,device,32.08,new Date().toISOString()),false);
+ await as('anon');assert.deepEqual(await view(token),{status:'ended'});
+ await db.exec('reset role');const rows=await db.query<{token:string;lat:number|null}>('select token,lat from patria_tracking where closed_at is null');assert.equal(rows.rows.length,1);assert.notEqual(rows.rows[0].token,token);assert.equal(rows.rows[0].lat,null);
+ await db.query("update patria_tracking set expires_at=now()-interval '1 second' where token=$1",[rows.rows[0].token]);
+ await as('anon');assert.deepEqual(await view(rows.rows[0].token),{status:'ended'});
+ assert.deepEqual(await view('00000000-0000-4000-8000-000000000000'),{status:'ended'});
+ }finally{await db.close();}
+});

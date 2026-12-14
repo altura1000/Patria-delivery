@@ -1,0 +1,6 @@
+# Merge these entries into the deployed Supabase project's config.toml.
+# Endpoints authenticate internally: scheduler secret and Meta HMAC respectively.
+[functions.whatsapp-dispatch]
+verify_jwt = false
+[functions.whatsapp-webhook]
+verify_jwt = false
